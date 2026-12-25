@@ -115,15 +115,35 @@ field.focus()
 try{field.value=field.value?'':(await navigator.clipboard.readText()).trim();field.oninput()}
 catch{message('Tempel manual dengan Ctrl+V atau tekan lama pada kolom tautan.',true)}
 }
+let pausedUntil=0
+function cooldown(seconds,reason){
+ pausedUntil=Date.now()+seconds*1000
+ function tick(){
+  const left=Math.ceil((pausedUntil-Date.now())/1000)
+  if(left<=0){button.disabled=false;resetLabel();message('Jeda Saku selesai. YouTube mungkin masih membatasi akses.');return}
+  button.disabled=true
+  button.textContent='Jeda Saku · '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0')
+  message(reason,true)
+  setTimeout(tick,1000)
+ }
+ tick()
+}
 form.onsubmit=async e=>{
 e.preventDefault()
+if(Date.now()<pausedUntil)return
 const data=new FormData(form)
 const lock=v=>Array.from(form.elements).forEach(el=>el.disabled=v)
 lock(true);button.classList.add('busy');button.innerHTML=icon('wait')+'Memproses…'
 message('Biarkan halaman ini terbuka sampai unduhan dimulai.')
 try{
 const res=await fetch('/download',{method:'POST',body:data,headers:{Accept:'application/json'}})
-if(!res.ok)throw Error(({419:'Sesi berakhir. Muat ulang halaman.',429:'Terlalu banyak permintaan. Coba lagi dalam satu menit.'})[res.status]||(res.status===422?(await res.json()).message:'Server gagal memproses unduhan.'))
+if(res.status===429){
+ const data=await res.json().catch(()=>({}))
+ const reason=data.code==='youtube_limited'?data.message:'Terlalu banyak permintaan ke Saku.'
+ cooldown(Number(res.headers.get('Retry-After'))||60,reason)
+ return
+}
+if(!res.ok)throw Error(({419:'Sesi berakhir. Muat ulang halaman.'})[res.status]||(res.status===422?(await res.json()).message:'Server gagal memproses unduhan.'))
 if(!/^(audio|video)\//.test(res.headers.get('Content-Type')))throw Error('Buka halaman melalui server Laravel.')
 const a=document.createElement('a')
 a.href=URL.createObjectURL(await res.blob())
@@ -131,7 +151,7 @@ a.download=res.headers.get('Content-Disposition')?.match(/Saku-[\w-]+\.mp[34]/)?
 a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 message('File siap. Periksa unduhan di browser kamu.')
 }catch(err){message(err instanceof TypeError?'Koneksi terputus. Pastikan server Laravel aktif.':err.message,true)}
-finally{lock(false);button.classList.remove('busy');resetLabel()}
+finally{lock(false);button.classList.remove('busy');if(Date.now()<pausedUntil)button.disabled=true;else resetLabel()}
 }
 </script>
 </html>

@@ -3,11 +3,23 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Cache;
+use Symfony\Component\Process\Exception\ProcessFailedException;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
 
 class DownloadController
 {
+    private const PAUSE = 'saku:youtube:pause';
+
+    private function paused(int $seconds)
+    {
+        return response()->json([
+            'code' => 'youtube_limited',
+            'message' => 'YouTube membatasi permintaan (429). Verifikasi mungkin diperlukan.',
+        ], 429, ['Retry-After' => $seconds]);
+    }
+
     private function videoId(string $url): ?string
     {
         $parts = parse_url(str_contains($url, '://') ? $url : 'https://'.$url);
@@ -38,6 +50,8 @@ class DownloadController
         if (!$key || !in_array($q, $allowed, true)) {
             return response()->json(['message'=>'Periksa tautan video YouTube dan kualitas yang dipilih.'], 422);
         }
+        $remaining = (int) Cache::get(self::PAUSE, 0) - time();
+        if ($remaining > 0) return $this->paused($remaining);
         set_time_limit(0);
         $dir = storage_path('app/private/'.Str::uuid());
         File::ensureDirectoryExists($dir, 0700);
@@ -51,10 +65,23 @@ class DownloadController
                 'yt-dlp','--ignore-config','--js-runtimes','node','--no-playlist',
                 '--no-progress','--no-cache-dir','--max-filesize','500M',
                 '--match-filter','!is_live & duration <= 3600','--socket-timeout','20',
-                '--retries','2','-f',$selector,'--merge-output-format','mkv',
+                '--retries','0','--extractor-retries','0','-f',$selector,'--merge-output-format','mkv',
                 '-o','source.%(ext)s',"https://www.youtube.com/watch?v=$key"
             ], $dir);
-            $download->setTimeout(900)->mustRun();
+            try {
+                $download->setTimeout(900)->mustRun();
+            } catch (ProcessFailedException $failure) {
+                $error = $download->getErrorOutput();
+                if (preg_match('/HTTP (?:Error )?429\\b|Too Many Requests/i', $error)) {
+                    Cache::put(self::PAUSE, time() + 300, 300);
+                    logger()->warning('YouTube HTTP 429. Downloads paused for 300 seconds.');
+                    return $this->paused(300);
+                }
+                if (preg_match('/sign in to confirm|not a bot|login required/i', $error)) {
+                    return response()->json(['message'=>'YouTube meminta verifikasi akun. Saku hanya mendukung video yang bisa diakses tanpa login.'], 422);
+                }
+                throw $failure;
+            }
             $files = glob("$dir/source.*");
             if (count($files)!==1 || str_ends_with($files[0],'.part')) {
                 throw new \RuntimeException('Video tidak tersedia atau melebihi batas.');

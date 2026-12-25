@@ -34,3 +34,5 @@ Coba tautan di luar YouTube untuk memeriksa penolakan. Lalu gunakan video publik
 Jika gagal, lihat storage/logs/laravel.log dan periksa `pipx upgrade yt-dlp`. YouTube dapat membatasi akses dari jaringan tertentu. Kualitas audio mengikuti sumber.
 
 Aplikasi dirancang untuk pemakaian lokal. Satu permintaan menunggu proses selesai dan browser menampung file sebelum menyimpan. Batas permintaan 6 per menit per IP. File sementara berada di storage/app/private dan dibersihkan setelah respons. Jika proses mati mendadak, cek sisa file saat server berhenti. Untuk layanan publik diperlukan pengaturan antrean, kuota disk, kontrol akses dan batas waktu yang sesuai. Jangan mengekspos server pengembangan ke internet.
+
+Jika YouTube mengembalikan HTTP 429, Saku menjeda permintaan baru selama 5 menit di seluruh instalasi lokal. Jeda tetap berlaku setelah halaman dimuat ulang. Durasi ini ditentukan aplikasi dan tidak menjamin pembatasan YouTube selesai. Saku tidak mencoba ulang secara otomatis atau meminta cookie akun.
